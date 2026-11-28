@@ -81,3 +81,23 @@ def test_refused_call_does_not_lose_the_rest():
 
     assert module.attempt(lines.append, 'list_users', refuse, []) == []
     assert lines == ['  list_users: AccessDeniedException']
+
+
+def test_probe_gives_up_fast_on_a_region_that_does_not_answer(pacu: Main, active_session: PacuSession):
+    with mock_aws():
+        conf = module.probe_client(pacu, REGION).meta.config
+    assert conf.connect_timeout == 3 and conf.read_timeout == 10
+    assert conf.retries['total_max_attempts'] == 1
+    assert conf.region_name == REGION
+
+
+def test_unreachable_region_is_reported_and_skipped(pacu: Main, active_session: PacuSession, monkeypatch):
+    from botocore.exceptions import ConnectTimeoutError
+
+    def unreachable(pacu_main, region):
+        raise ConnectTimeoutError(endpoint_url='https://sso.{}.amazonaws.com'.format(region))
+
+    monkeypatch.setattr(module, 'probe_client', unreachable)
+    lines = []
+    assert module.find_instances(pacu, ['me-south-1'], lines.append) == []
+    assert lines == ['  list_instances in me-south-1: ConnectTimeoutError']

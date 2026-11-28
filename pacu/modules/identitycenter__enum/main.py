@@ -2,6 +2,7 @@
 import argparse
 
 import boto3
+from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
 module_info = {
@@ -34,6 +35,11 @@ parser.add_argument('--all-regions', required=False, default=False, action='stor
 
 ADMIN_POLICY_ARN = 'arn:aws:iam::aws:policy/AdministratorAccess'
 
+# Looking for the instance means asking every candidate region once. A region whose
+# endpoint does not answer must cost seconds, not the minutes botocore's default
+# timeouts and retries add up to, so the probe gives up fast and does not retry.
+PROBE_CONFIG = Config(connect_timeout=3, read_timeout=10, retries={'total_max_attempts': 1})
+
 
 def paginate(client, operation, key, **kwargs):
     items = []
@@ -54,11 +60,16 @@ def attempt(print, label, call, default):
     return default
 
 
+def probe_client(pacu_main, region):
+    conf = pacu_main.get_botocore_conf(region, None, True).merge(PROBE_CONFIG)
+    return pacu_main.get_boto_session().client('sso-admin', config=conf)
+
+
 def find_instances(pacu_main, regions, print):
     instances = []
     for region in regions:
         try:
-            client = pacu_main.get_boto3_client('sso-admin', region)
+            client = probe_client(pacu_main, region)
             found = paginate(client, 'list_instances', 'Instances')
         except ClientError as error:
             code = error.response['Error']['Code']
@@ -66,7 +77,9 @@ def find_instances(pacu_main, regions, print):
             if code not in ('UnrecognizedClientException', 'InvalidClientTokenId', 'AuthFailure'):
                 print('  list_instances in {}: {}'.format(region, code))
             continue
-        except BotoCoreError:
+        except BotoCoreError as error:
+            # Usually an endpoint that does not answer. Say so: it may be the home region.
+            print('  list_instances in {}: {}'.format(region, type(error).__name__))
             continue
         for instance in found:
             instances.append({
