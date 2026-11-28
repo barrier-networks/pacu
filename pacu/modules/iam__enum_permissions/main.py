@@ -96,9 +96,16 @@ def main(args, pacu_main: "Main"):
     users = []
     roles = []
 
+    # A key that is present but empty means the prerequisite already ran and the
+    # account has none (common where Identity Center is used and there are no IAM
+    # users). fetch_data cannot tell that from "not fetched yet", so only call it
+    # when the key is missing.
+    iam_data = session.IAM or {}
+
     if args.all_users is True:
         if (
-            fetch_data(
+            "Users" not in iam_data
+            and fetch_data(
                 ["IAM", "Users"], module_info["prerequisite_modules"][0], "--users"
             )
             is False
@@ -127,7 +134,8 @@ def main(args, pacu_main: "Main"):
 
     if args.all_roles is True:
         if (
-            fetch_data(
+            "Roles" not in iam_data
+            and fetch_data(
                 ["IAM", "Roles"], module_info["prerequisite_modules"][0], "--roles"
             )
             is False
