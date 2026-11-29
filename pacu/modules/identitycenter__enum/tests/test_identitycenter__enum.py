@@ -101,3 +101,23 @@ def test_unreachable_region_is_reported_and_skipped(pacu: Main, active_session: 
     lines = []
     assert module.find_instances(pacu, ['me-south-1'], lines.append) == []
     assert lines == ['  list_instances in me-south-1: ConnectTimeoutError']
+
+
+def test_instance_listed_by_two_regions_is_kept_once_in_its_home_region(pacu: Main, active_session: PacuSession, monkeypatch):
+    from botocore.exceptions import ClientError
+
+    class Client:
+        def __init__(self, region):
+            self.region = region
+
+        def list_permission_sets(self, **kwargs):
+            if self.region != 'eu-west-2':
+                raise ClientError({'Error': {'Code': 'ValidationException', 'Message': 'no'}}, 'ListPermissionSets')
+            return {'PermissionSets': []}
+
+    monkeypatch.setattr(module, 'probe_client', lambda pacu_main, region: Client(region))
+    arn = 'arn:aws:sso:::instance/ssoins-1'
+    listed = [{'InstanceArn': arn, 'Region': 'us-west-2'}, {'InstanceArn': arn, 'Region': 'eu-west-2'},
+              {'InstanceArn': 'arn:aws:sso:::instance/ssoins-2', 'Region': 'us-east-1'}]
+    kept = module.dedupe_instances(pacu, listed)
+    assert [(i['InstanceArn'][-1], i['Region']) for i in kept] == [('1', 'eu-west-2'), ('2', 'us-east-1')]

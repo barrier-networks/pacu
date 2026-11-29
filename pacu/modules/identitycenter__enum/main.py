@@ -89,7 +89,32 @@ def find_instances(pacu_main, regions, print):
                 'OwnerAccountId': instance.get('OwnerAccountId'),
                 'Region': region,
             })
-    return instances
+    return dedupe_instances(pacu_main, instances)
+
+
+def dedupe_instances(pacu_main, instances):
+    """An instance can be listed by more than one region, but only its home region
+    answers for its contents. Keeps one entry per instance, in the home region."""
+    by_arn = {}
+    for instance in instances:
+        by_arn.setdefault(instance['InstanceArn'], []).append(instance)
+    return [found[0] if len(found) == 1 else home_instance(pacu_main, found) for found in by_arn.values()]
+
+
+def home_instance(pacu_main, candidates):
+    for candidate in candidates:
+        try:
+            probe_client(pacu_main, candidate['Region']).list_permission_sets(
+                InstanceArn=candidate['InstanceArn'], MaxResults=1)
+        except ClientError as error:
+            # A region that is not the instance's home rejects the request as invalid.
+            # Any other refusal (access denied) still comes from a region that knows it.
+            if error.response['Error']['Code'] == 'ValidationException':
+                continue
+        except BotoCoreError:
+            continue
+        return candidate
+    return candidates[0]
 
 
 def enum_permission_sets(sso, instance_arn, print):
